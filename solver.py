@@ -1,10 +1,18 @@
 from typing import Any
 from random import random
 from math import sqrt
+from itertools import combinations
+from load_puzzle import Puzzle
+from tqdm import tqdm
 
+
+# =====================================================================
+#  Factorisation
+# =====================================================================
 
 class Factorisation:
-    # Cache id -> (objet_référencé, canon) : réf. forte pour empêcher la réutilisation d'id après gc
+    # Cache id -> (objet_référencé, canon) : réf. forte pour empêcher
+    # la réutilisation d'id après gc.
     _canon_cache = {}
 
     @staticmethod
@@ -45,7 +53,6 @@ class Factorisation:
 
     @staticmethod
     def _int_fus(d0, d1):
-        # itère sur le plus petit pour la perf ; ne garde que les clés communes
         if len(d0) > len(d1):
             d0, d1 = d1, d0
         return {k: min(v, d1[k]) for k, v in d0.items() if k in d1}
@@ -55,7 +62,7 @@ class Factorisation:
         """
         Sémantique IDENTIQUE à value_ancien._pool_result :
         - refuse si un élément est un dict d'op != '*'
-        - déplie element["el"] pour les dicts, ajoute (element, 1) pour les ints
+        - déplie element["el"] pour les dicts, ajoute [element] et [1] pour les ints
         - intersection des multiplicités, puis reste de chaque côté
         """
         for element in elements:
@@ -65,14 +72,11 @@ class Factorisation:
         initial_pov = []
         for element in elements:
             if isinstance(element, dict):
-                # dépliage : on prend le CONTENU du produit
                 initial_pov.append(element["el"])
             else:
-                # int : on ajoute l'entier ET un 1 (comme l'ancien, mais SANS le bug extend)
                 initial_pov.append([element])
                 initial_pov.append([1])
 
-        # intersection des multiplicités
         dicts = [Factorisation._make_dict(p) for p in initial_pov]
         factor = dicts[0]
         for d in dicts[1:]:
@@ -83,7 +87,6 @@ class Factorisation:
         if not factor:
             return [1], []
 
-        # reste de chaque pov
         result = []
         for d in dicts:
             res = dict(d)
@@ -108,14 +111,8 @@ class Factorisation:
 
     @staticmethod
     def _force_pool_result(input_, already_tested):
-        """
-        Teste les paires dans le MÊME ORDRE que l'ancien (combinations),
-        mais mémoïse les paires rejetées via `already_tested`
-        (frozenset({id(a), id(b)}) avec réf. fortes dans already_refs).
-        """
         elements = input_["el"]
         n = len(elements)
-        # précalcul des dicts dépliés une fois par élément
         dicts = []
         for e in elements:
             if isinstance(e, dict):
@@ -137,7 +134,6 @@ class Factorisation:
                 if key in already_tested:
                     continue
                 dj = dicts[j]
-                # test rapide d'intersection
                 if len(di) > len(dj):
                     if not any(k in di for k in dj):
                         already_tested.add(key)
@@ -150,8 +146,6 @@ class Factorisation:
                 if not factor:
                     already_tested.add(key)
                     continue
-                # on refait le calcul complet via _pool_result pour GARANTIR
-                # la même sémantique que l'ancien (dépliage inclus)
                 res = Factorisation._pool_result([elements[i], elements[j]])
                 if res[0] != [1]:
                     return [elements[i], elements[j]], res
@@ -162,9 +156,6 @@ class Factorisation:
     def factorize(input_):
         if input_["op"] == "+":
             already_tested = set()
-            # garder des réf. fortes aux éléments testés pour empêcher
-            # la réutilisation d'id pendant la boucle
-            already_refs = []
             res = Factorisation._force_pool_result(input_, already_tested)
             while res:
                 comb, (factor, val) = res
@@ -175,17 +166,18 @@ class Factorisation:
                 new_factor_node["el"].append({"op": "+", "el": val})
                 input_["el"].append(new_factor_node)
 
-                # invalider uniquement les paires contenant un élément supprimé
                 already_tested = {p for p in already_tested
                                   if not (p & ids_comb)}
-                # conserver des réf. fortes aux objets encore suivis
-                already_refs = [r for r in already_refs if id(r) not in ids_comb]
 
                 res = Factorisation._force_pool_result(input_, already_tested)
         for i in range(len(input_["el"])):
             if isinstance(input_["el"][i], dict):
                 Factorisation.factorize(input_["el"][i])
 
+
+# =====================================================================
+#  Value
+# =====================================================================
 
 class Value:
     def __init__(self, value: int, p_stop: float = 0.0) -> None:
@@ -195,6 +187,7 @@ class Value:
         self.repr = None
         self.number_of_operations = None
 
+    # ---------- décomposition ----------
     def _max_power(self, b: int, target: int, left: int) -> int:
         p, cur = 0, left
         while cur * b <= target:
@@ -204,7 +197,7 @@ class Value:
                 break
         return p
 
-    def _decompose(self) -> None:
+    def _decompose(self) -> dict:
         result = {"op": "+", "el": []}
         target = self.value
         while target > 0:
@@ -223,7 +216,7 @@ class Value:
                 result["el"].append(r)
         return result
 
-    def _transform_one(self, repr: dict[str, Any]) -> None:
+    def _transform_one(self, repr: dict) -> None:
         for i in range(len(repr["el"])):
             if repr["el"][i] == 1:
                 repr["el"][i] = {"op": "//", "el": [self.base[0], self.base[0]]}
@@ -232,14 +225,14 @@ class Value:
 
     def _define_number_of_operations(self) -> None:
         self.number_of_operations = 0
-        def dive(repr: dict[str, Any]) -> None:
+        def dive(repr):
             self.number_of_operations += len(repr["el"]) - 1
             for r in repr["el"]:
                 if isinstance(r, dict):
                     dive(r)
         dive(self.repr)
 
-    def define_base(self, base: int) -> None:
+    def define_base(self, base) -> None:
         if 1 in base:
             self.one_in = True
             while 1 in base:
@@ -253,96 +246,212 @@ class Value:
             self._transform_one(self.repr)
         self._define_number_of_operations()
 
+    # ---------- affichage ----------
     def _log_repr(self) -> str:
-        all_we_need = ''
         if isinstance(self.repr, int):
             return str(self.repr)
+        parts = []
         def helper(op, el):
-            nonlocal all_we_need
             for index in range(len(el)):
                 if isinstance(el[index], dict):
-                    all_we_need += "( "
+                    parts.append("( ")
                     helper(el[index]["op"], el[index]["el"])
-                    all_we_need += ") "
+                    parts.append(") ")
                 else:
-                    all_we_need += str(el[index]) + ' '
+                    parts.append(str(el[index]) + ' ')
                 if index != len(el) - 1:
-                    all_we_need += op + ' '
+                    parts.append(op + ' ')
         helper(self.repr["op"], self.repr["el"])
-        return all_we_need
+        return ''.join(parts)
 
     def __repr__(self) -> str:
         if self.base is None:
             return "invalid base"
         return self._log_repr()
 
+    # ---------- opérations arithmétiques directes (sans eval) ----------
     @staticmethod
-    def _operation_here(el, result):
-        value = eval(f"{el['el'][0]} {el['op']} {el['el'][1]}")
-        for r in result.keys():
-            e = eval(r)
-            if eval(f"{e['el'][0]} {e['op']} {e['el'][1]}") == value:
-                return r
-        return None
+    def _apply(op, a, b):
+        if op == '+':   return a + b
+        if op == '*':   return a * b
+        if op == '//':  return a // b
+        raise ValueError(op)
 
     @staticmethod
-    def _make_dict(liste):
-        result = {}
-        for el in liste:
-            r = Value._operation_here(el, result)
-            if r:
-                result[r] += 1
-            else:
-                result[str(el)] = 1
-        return result
+    def _op_key(op, a, b):
+        if op in ('+', '*') and a > b:
+            a, b = b, a
+        return (op, a, b), Value._apply(op, a, b)
 
-    def listing_all_possible_ops(self):
-        from itertools import combinations
-        result = []
+    # ---------- listing rapide : clé = valeur numérique ----------
+    def listing_all_possible_ops_fast(self) -> dict:
         if isinstance(self.repr, int):
             return {}
+        counts = {}
         def helper(repr):
-            nonlocal result
             all_int = [el for el in repr["el"] if isinstance(el, int)]
             if len(all_int) >= 2:
-                for c in combinations(all_int, 2):
-                    result.append({"op": repr["op"], "el": list(c)})
+                op = repr["op"]
+                for a, b in combinations(all_int, 2):
+                    v = Value._apply(op, a, b)
+                    counts[v] = counts.get(v, 0) + 1
             for el in repr["el"]:
                 if isinstance(el, dict):
                     helper(el)
         helper(self.repr)
-        result = Value._make_dict(result)
-        return {k: (-1 + sqrt(1 + 8 * v)) / 2 for k, v in result.items()}
+        return {v: (-1 + sqrt(1 + 8 * n)) / 2 for v, n in counts.items()}
 
-    def exec_op(self, operation):
-        from itertools import combinations
-        result = eval(f"{operation['el'][0]} {operation['op']} {operation['el'][1]}")
+    # ---------- listing compatibilité (ancien format, sans eval) ----------
+    def listing_all_possible_ops(self) -> dict:
+        if isinstance(self.repr, int):
+            return {}
+        # valeur numérique -> [nb_combinaisons, clé_string_représentative]
+        counts = {}
+        def helper(repr):
+            all_int = [el for el in repr["el"] if isinstance(el, int)]
+            if len(all_int) >= 2:
+                op = repr["op"]
+                for a, b in combinations(all_int, 2):
+                    v = Value._apply(op, a, b)          # ← VALEUR, pas (op,a,b)
+                    if v in counts:
+                        counts[v][0] += 1
+                    else:
+                        counts[v] = [1, str({"op": op, "el": [a, b]})]
+            for el in repr["el"]:
+                if isinstance(el, dict):
+                    helper(el)
+        helper(self.repr)
+        return {key: (-1 + sqrt(1 + 8 * nb)) / 2
+                for nb, key in counts.values()}
+
+    # ---------- génère les opérations concrètes possibles ----------
+    def iter_possible_ops(self):
         if isinstance(self.repr, int):
             return
-        def try_fuse(container):
-            all_int = [el for el in container["el"] if isinstance(el, int)]
-            if len(all_int) < 2:
-                return False
-            for c in combinations(all_int, 2):
-                if eval(f"{c[0]} {container['op']} {c[1]}") == result:
-                    pair = list(c)
-                    if pair in [list(x) for x in combinations(container["el"], 2)]:
-                        container["el"].remove(pair[0])
-                        container["el"].remove(pair[1])
-                        container["el"].append(result)
-                        return True
-            return False
+        seen = set()
+        def helper(repr):
+            all_int = [el for el in repr["el"] if isinstance(el, int)]
+            if len(all_int) >= 2:
+                op = repr["op"]
+                for a, b in combinations(all_int, 2):
+                    v = Value._apply(op, a, b)
+                    if v not in seen:
+                        seen.add(v)
+                        yield {"op": op, "el": [a, b]}
+            for el in repr["el"]:
+                if isinstance(el, dict):
+                    yield from helper(el)
+        yield from helper(self.repr)
+
+    # ---------- exécution d'une opération (sans eval) ----------
+    def exec_op(self, operation) -> None:
+        op, a, b = operation["op"], operation["el"][0], operation["el"][1]
+        target = Value._apply(op, a, b)
+        if isinstance(self.repr, int):
+            return
+
+        def fuse_all(container):
+            """Fusionne TOUTES les paires de valeur `target` dans ce nœud."""
+            changed = False
+            c_op = container["op"]
+            while True:
+                all_int = [el for el in container["el"] if isinstance(el, int)]
+                if len(all_int) < 2:
+                    break
+                found = False
+                for c in combinations(all_int, 2):
+                    if Value._apply(c_op, c[0], c[1]) == target:
+                        pair = list(c)
+                        # vérifier que la paire est bien dans el (au sens liste)
+                        if pair in [list(x) for x in combinations(container["el"], 2)]:
+                            container["el"].remove(pair[0])
+                            container["el"].remove(pair[1])
+                            container["el"].append(target)
+                            changed = True
+                            found = True
+                            break
+                if not found:
+                    break
+            return changed
+
         def helper(repr):
             for idx in range(len(repr["el"])):
                 if isinstance(repr["el"][idx], dict):
-                    if try_fuse(repr["el"][idx]):
+                    if fuse_all(repr["el"][idx]):
                         if len(repr["el"][idx]["el"]) == 1:
                             repr["el"][idx] = repr["el"][idx]["el"][0]
             for idx in range(len(repr["el"])):
                 if isinstance(repr["el"][idx], dict):
                     helper(repr["el"][idx])
-        if try_fuse(self.repr):
-            if len(self.repr["el"]) == 1:
-                self.repr = self.repr["el"][0]
-        else:
-            helper(self.repr)
+
+        fuse_all(self.repr)
+        if len(self.repr["el"]) == 1:
+            self.repr = self.repr["el"][0]
+            return
+        helper(self.repr)
+
+
+# =====================================================================
+#  Solver
+# =====================================================================
+
+class Solver:
+    def __init__(self, puzzle) -> None:
+        self.puzzle = puzzle
+        self.values = [Value(target) for target in self.puzzle.targets]
+        print(f"creating base for {puzzle.id=}")
+        self._make_base()
+        self.actions = []
+
+    def _make_base(self) -> None:
+        for v in tqdm(self.values, desc=f"creating base for {self.puzzle.id=}'"):
+            v.define_base(self.puzzle.starting_values)
+
+    # ---------- fusion O(n), clé = valeur numérique ----------
+    @staticmethod
+    def _merge(d0, d1):
+        result = dict(d0)
+        for v, m in d1.items():
+            result[v] = result.get(v, 0) + m
+        return result
+
+    @staticmethod
+    def _merged(elements):
+        result = {}
+        for e in elements:
+            for v, m in e.items():
+                result[v] = result.get(v, 0) + m
+        return result
+
+    def _make_point(self) -> None:
+        print("="*100)
+        print(f"{self.puzzle.id} solution RESEARCH")
+        while True:
+            print(f"{len(self.actions)=}")
+            scorer = {}
+            for val in self.values:
+                for v, m in val.listing_all_possible_ops_fast().items():
+                    scorer[v] = scorer.get(v, 0) + m
+            if not scorer:
+                break
+            best_value = max(scorer, key=scorer.get)
+            best_action = None
+            for val in self.values:
+                for action in val.iter_possible_ops():
+                    if Value._apply(action["op"],
+                                    action["el"][0],
+                                    action["el"][1]) == best_value:
+                        best_action = action
+                        break
+                if best_action is not None:
+                    break
+            if best_action is None:
+                break
+            self.actions.append(best_action)
+            for val in self.values:
+                val.exec_op(best_action)
+        print("="*100)
+        print()
+
+    def run(self) -> None:
+        self._make_point()
