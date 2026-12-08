@@ -2,7 +2,7 @@ from typing import Any
 from random import random
 from math import sqrt
 from itertools import combinations
-from load_puzzle import Puzzle
+from load_puzzle import Puzzle, all_puzzles
 from tqdm import tqdm
 
 
@@ -399,7 +399,6 @@ class Solver:
     def __init__(self, puzzle) -> None:
         self.puzzle = puzzle
         self.values = [Value(target) for target in self.puzzle.targets]
-        print(f"creating base for {puzzle.id=}")
         self._make_base()
         self.actions = []
 
@@ -427,7 +426,8 @@ class Solver:
         print("="*100)
         print(f"{self.puzzle.id} solution RESEARCH")
         while True:
-            print(f"{len(self.actions)=}")
+            if len(self.actions) % 10 == 0:
+                print(f"{len(self.actions)=}")
             scorer = {}
             for val in self.values:
                 for v, m in val.listing_all_possible_ops_fast().items():
@@ -455,3 +455,38 @@ class Solver:
 
     def run(self) -> None:
         self._make_point()
+
+
+# =====================================================================
+
+
+def estimate_efficiency() -> None:
+    import json
+    puzzles = all_puzzles()
+    try:
+        with open("solution.json") as f:
+            puzzles_ops = json.load(f)
+    except FileNotFoundError:
+        puzzles_ops = []
+    puzzles_ops_ids = [i["id"] for i in puzzles_ops]
+    for puzzle in puzzles:
+        if puzzle.id in puzzles_ops_ids:
+            continue
+        print("="*25, puzzle.id, "="*25)
+        solver = Solver(puzzle)
+        solver.run()
+        print(len(solver.actions), "operations")
+        puzzles_ops.append({
+            "id": puzzle.id,
+            "actions": solver.actions
+            })
+        print("writing to solution.json")
+        with open("solution.json", 'w') as f:
+            json.dump(puzzles_ops, f, indent=4)
+        print("="*50)
+        print()
+
+
+
+if __name__ == "__main__":
+    estimate_efficiency()

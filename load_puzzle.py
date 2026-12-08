@@ -38,7 +38,7 @@ class Puzzle:
 
 def all_puzzles():
     result = []
-    for i in tqdm(range(1, 1001), desc='creating all_puzzles'):
+    for i in tqdm(range(1, 1001), desc='loading all_puzzles'):
         zer_numb = 4 - len(str(i))
         result.append(Puzzle('scored_' + zer_numb * '0' + str(i)))
     return result
